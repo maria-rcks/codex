@@ -9,7 +9,7 @@ use crate::config_update::format_config_error;
 #[cfg(target_os = "windows")]
 use codex_config::types::WindowsSandboxModeToml;
 
-const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
+const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_millis(/*ms*/ 150);
 
 impl App {
     pub(super) async fn handle_event(
@@ -2194,11 +2194,10 @@ impl App {
                 self.pending_shutdown_exit_thread_id =
                     self.active_thread_id.or(self.chat_widget.thread_id());
                 if self.pending_shutdown_exit_thread_id.is_some() {
-                    // This is a UI escape-hatch budget, not a protocol
-                    // deadline. A healthy local thread/unsubscribe round trip
-                    // should finish comfortably inside two seconds, while a
-                    // longer wait makes Ctrl+C feel broken when the app-server
-                    // is already wedged.
+                    // Keep this short so Ctrl+C feels instant. A healthy
+                    // in-process unsubscribe round trip finishes well within
+                    // this budget; if it doesn't, the process is exiting
+                    // anyway and app_server.shutdown() handles cleanup.
                     if tokio::time::timeout(
                         SHUTDOWN_FIRST_EXIT_TIMEOUT,
                         self.shutdown_current_thread(app_server),
