@@ -9,8 +9,6 @@ use crate::config_update::format_config_error;
 #[cfg(target_os = "windows")]
 use codex_config::types::WindowsSandboxModeToml;
 
-const SHUTDOWN_FIRST_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
-
 impl App {
     pub(super) async fn handle_event(
         &mut self,
@@ -306,14 +304,12 @@ impl App {
                 if mode == ExitMode::ShutdownFirst {
                     self.show_shutdown_feedback(tui)?;
                 }
-                return Ok(self.handle_exit_mode(app_server, mode).await);
+                return Ok(self.handle_exit_mode(mode));
             }
             AppEvent::Logout => match app_server.logout_account().await {
                 Ok(()) => {
                     self.show_shutdown_feedback(tui)?;
-                    return Ok(self
-                        .handle_exit_mode(app_server, ExitMode::ShutdownFirst)
-                        .await);
+                    return Ok(self.handle_exit_mode(ExitMode::ShutdownFirst));
                 }
                 Err(err) => {
                     tracing::error!("failed to logout: {err}");
@@ -2182,34 +2178,20 @@ impl App {
         }
     }
 
-    pub(super) async fn handle_exit_mode(
-        &mut self,
-        app_server: &mut AppServerSession,
-        mode: ExitMode,
-    ) -> AppRunControl {
+    pub(super) fn handle_exit_mode(&mut self, mode: ExitMode) -> AppRunControl {
         match mode {
             ExitMode::ShutdownFirst => {
-                // Mark the thread we are explicitly shutting down for exit so
-                // its shutdown completion does not trigger agent failover.
-                self.pending_shutdown_exit_thread_id =
-                    self.active_thread_id.or(self.chat_widget.thread_id());
-                if self.pending_shutdown_exit_thread_id.is_some() {
-                    // This is a UI escape-hatch budget, not a protocol
-                    // deadline. A healthy local thread/unsubscribe round trip
-                    // should finish comfortably inside two seconds, while a
-                    // longer wait makes Ctrl+C feel broken when the app-server
-                    // is already wedged.
-                    if tokio::time::timeout(
-                        SHUTDOWN_FIRST_EXIT_TIMEOUT,
-                        self.shutdown_current_thread(app_server),
-                    )
-                    .await
-                    .is_err()
-                    {
-                        tracing::warn!("timed out waiting for app-server thread shutdown");
-                    }
+                // Exit instantly. The per-thread `thread/unsubscribe` RPC that
+                // thread switching performs is redundant here: once the event
+                // loop ends, `app_server.shutdown()` closes the connection,
+                // which on the server unsubscribes every thread and tears them
+                // down under its own bounded timeout. So we only run the cheap,
+                // synchronous local cleanup and exit — no RPC and no arbitrary
+                // wait — so Ctrl+C feels instant even if the app-server is busy.
+                self.backtrack.pending_rollback = None;
+                if let Some(thread_id) = self.chat_widget.thread_id() {
+                    self.abort_thread_event_listener(thread_id);
                 }
-                self.pending_shutdown_exit_thread_id = None;
                 AppRunControl::Exit(ExitReason::UserRequested)
             }
             ExitMode::Immediate => {

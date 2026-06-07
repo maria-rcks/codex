@@ -1170,7 +1170,7 @@ See the Codex keymap documentation for supported actions and examples."
                             }
                         } else {
                             tracing::warn!("terminal input stream closed; shutting down active thread");
-                            app.handle_exit_mode(&mut app_server, ExitMode::ShutdownFirst).await
+                            app.handle_exit_mode(ExitMode::ShutdownFirst)
                         }
                     }
                     app_server_event = app_server.next_event(), if listen_for_app_server_events => {
